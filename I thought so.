@@ -1,0 +1,667 @@
+-- Compact AI Question UI
+-- LocalScript / StarterPlayerScripts
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local UserInputService = game:GetService("UserInputService")
+
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+
+local round = ReplicatedStorage:WaitForChild("RoundControlFolder")
+local topic = round:WaitForChild("TopicControl")
+
+local gui = Instance.new("ScreenGui")
+gui.Name = "CompactQuestionUI"
+gui.ResetOnSpawn = false
+gui.Parent = playerGui
+
+-- Main window
+local frame = Instance.new("Frame")
+frame.Size = UDim2.fromOffset(205, 65)
+frame.Position = UDim2.new(0.5, -102, 0.15, 0)
+frame.BackgroundColor3 = Color3.fromRGB(25, 29, 48)
+frame.BorderSizePixel = 0
+frame.Active = true
+frame.Parent = gui
+
+Instance.new("UICorner", frame).CornerRadius =
+	UDim.new(0, 10)
+
+local stroke = Instance.new("UIStroke")
+stroke.Color = Color3.fromRGB(60, 140, 255)
+stroke.Thickness = 1.5
+stroke.Parent = frame
+
+-- Drag UI
+local dragging = false
+local dragStart
+local startPosition
+
+frame.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1
+		or input.UserInputType == Enum.UserInputType.Touch then
+
+		dragging = true
+		dragStart = input.Position
+		startPosition = frame.Position
+
+		input.Changed:Connect(function()
+			if input.UserInputState == Enum.UserInputState.End then
+				dragging = false
+			end
+		end)
+	end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+	if dragging and (
+		input.UserInputType == Enum.UserInputType.MouseMovement
+		or input.UserInputType == Enum.UserInputType.Touch
+	) then
+
+		local delta = input.Position - dragStart
+
+		frame.Position = UDim2.new(
+			startPosition.X.Scale,
+			startPosition.X.Offset + delta.X,
+			startPosition.Y.Scale,
+			startPosition.Y.Offset + delta.Y
+		)
+	end
+end)
+
+-- Question
+local questionLabel = Instance.new("TextLabel")
+questionLabel.Size = UDim2.new(1, -12, 1, -12)
+questionLabel.Position = UDim2.fromOffset(6, 6)
+questionLabel.BackgroundTransparency = 1
+questionLabel.TextColor3 = Color3.new(1, 1, 1)
+questionLabel.TextSize = 18
+questionLabel.Font = Enum.Font.GothamBold
+questionLabel.TextWrapped = true
+questionLabel.Text = "Waiting..."
+questionLabel.Parent = frame
+
+-- Unicode codepoint tables (100% UTF-8 safe via utf8.codes)
+local CODEPOINT_FRACTIONS = {
+	[0x00BD] = "(1/2)",  -- ½
+	[0x2153] = "(1/3)",  -- ⅓
+	[0x2154] = "(2/3)",  -- ⅔
+	[0x00BC] = "(1/4)",  -- ¼
+	[0x00BE] = "(3/4)",  -- ¾
+	[0x2155] = "(1/5)",  -- ⅕
+	[0x2156] = "(2/5)",  -- ⅖
+	[0x2157] = "(3/5)",  -- ⅗
+	[0x2158] = "(4/5)",  -- ⅘
+	[0x2159] = "(1/6)",  -- ⅙
+	[0x215A] = "(5/6)",  -- ⅚
+	[0x2150] = "(1/7)",  -- ⅐
+	[0x215B] = "(1/8)",  -- ⅛
+	[0x215C] = "(3/8)",  -- ⅜
+	[0x215D] = "(5/8)",  -- ⅝
+	[0x215E] = "(7/8)",  -- ⅞
+	[0x2151] = "(1/9)",  -- ⅑
+	[0x2152] = "(1/10)", -- ⅒
+}
+
+local SUP_CODEPOINTS = {
+	[0x2070] = "0", -- ⁰
+	[0x00B9] = "1", -- ¹
+	[0x00B2] = "2", -- ²
+	[0x00B3] = "3", -- ³
+	[0x2074] = "4", -- ⁴
+	[0x2075] = "5", -- ⁵
+	[0x2076] = "6", -- ⁶
+	[0x2077] = "7", -- ⁷
+	[0x2078] = "8", -- ⁸
+	[0x2079] = "9", -- ⁹
+}
+
+local SUB_CODEPOINTS = {
+	[0x2080] = "0", -- ₀
+	[0x2081] = "1", -- ₁
+	[0x2082] = "2", -- ₂
+	[0x2083] = "3", -- ₃
+	[0x2084] = "4", -- ₄
+	[0x2085] = "5", -- ₅
+	[0x2086] = "6", -- ₆
+	[0x2087] = "7", -- ₇
+	[0x2088] = "8", -- ₈
+	[0x2089] = "9", -- ₉
+}
+
+local ANGLE_MAP = {
+	["acute angle"] = "เฉียบคม",
+	["acute"] = "เฉียบคม",
+	["obtuse angle"] = "โอบตูซัส",
+	["obtuse"] = "โอบตูซัส",
+	["right angle"] = "ขวา",
+	["right"] = "ขวา",
+}
+
+local function trim(s)
+	return tostring(s):match("^%s*(.-)%s*$")
+end
+
+local function gcd(a, b)
+	a = math.abs(math.floor(a + 0.5))
+	b = math.abs(math.floor(b + 0.5))
+	while b ~= 0 do
+		a, b = b, a % b
+	end
+	return a
+end
+
+local function percentToFraction(pctValue)
+	local scale = 10000
+	local num = math.floor(pctValue * scale + 0.5)
+	local den = 100 * scale
+	if num == 0 then
+		return "0"
+	end
+	local divisor = gcd(num, den)
+	num = num // divisor
+	den = den // divisor
+	if den == 1 then
+		return tostring(num)
+	end
+	return tostring(num) .. "/" .. tostring(den)
+end
+
+local function formatNumber(num)
+	if typeof(num) ~= "number" or num ~= num or num == math.huge or num == -math.huge then
+		return nil
+	end
+	if math.abs(num - math.floor(num + 0.5)) < 1e-9 then
+		return math.floor(num + 0.5)
+	end
+	return tonumber(string.format("%.4f", num))
+end
+
+local function replaceUnicodeFractionsAndScripts(str)
+	local s = tostring(str)
+	local out = {}
+
+	-- Iterate by exact Unicode codepoints (immune to UTF-8 multi-byte issues)
+	for _, code in utf8.codes(s) do
+		if CODEPOINT_FRACTIONS[code] then
+			table.insert(out, CODEPOINT_FRACTIONS[code])
+		elseif SUP_CODEPOINTS[code] then
+			table.insert(out, "S" .. SUP_CODEPOINTS[code] .. "s")
+		elseif SUB_CODEPOINTS[code] then
+			table.insert(out, "B" .. SUB_CODEPOINTS[code] .. "b")
+		elseif code == 0x2044 then -- fraction slash ⁄
+			table.insert(out, "/")
+		elseif code == 0x00D7 then -- ×
+			table.insert(out, "*")
+		elseif code == 0x00F7 then -- ÷
+			table.insert(out, "/")
+		elseif code == 0x2212 or code == 0x2013 or code == 0x2014 then -- minus / dashes
+			table.insert(out, "-")
+		elseif code == 0x00A0 or code == 0x200B or code == 0xFEFF then -- nbsp / zero-width
+			table.insert(out, " ")
+		else
+			table.insert(out, utf8.char(code))
+		end
+	end
+
+	local joined = table.concat(out)
+
+	-- Merge consecutive superscript digits and subscript digits
+	joined = joined:gsub("(S%d+s)+", function(seq)
+		return "SUP{" .. seq:gsub("[Ss]", "") .. "}"
+	end)
+	joined = joined:gsub("(B%d+b)+", function(seq)
+		return "SUB{" .. seq:gsub("[Bb]", "") .. "}"
+	end)
+
+	-- Multi-digit superscript/subscript fractions: SUP{1}/SUB{10} -> (1/10)
+	joined = joined:gsub("SUP{(%d+)}%s*/%s*SUB{(%d+)}", "(%1/%2)")
+
+	-- Remaining superscripts -> ^digit (e.g. 6² -> 6^2)
+	joined = joined:gsub("SUP{(%d+)}", "^%1")
+
+	-- Remaining subscripts -> digit
+	joined = joined:gsub("SUB{(%d+)}", "%1")
+
+	return joined
+end
+
+local function normalizeExpression(raw)
+	local expr = replaceUnicodeFractionsAndScripts(raw)
+		:gsub("=.*", "")
+		:gsub("x", "*")
+		:gsub("X", "*")
+		:gsub("%*%*", "^")
+		:gsub("%[", "(")
+		:gsub("%]", ")")
+		:gsub("{", "(")
+		:gsub("}", ")")
+
+	expr = expr:gsub("(%d+%.?%d*)%%%s*of%s*(%d+%.?%d*)", function(p, v)
+		return string.format("((%s/100)*%s)", p, v)
+	end)
+
+	expr = expr:gsub("(%d+%.?%d*)%%", function(p)
+		return string.format("(%s/100)", p)
+	end)
+
+	expr = expr:gsub("(%d)%s*%(", "%1*(")
+	expr = expr:gsub("%)%s*%(", ")*(")
+	expr = expr:gsub("%)%s*(%d)", ")*%1")
+	expr = expr:gsub("%s+", "")
+
+	if expr == "" or expr:match("[^%d%.%+%-%*/%^%(%)]") then
+		return nil
+	end
+
+	return expr
+end
+
+local function tokenize(expr)
+	local tokens = {}
+	local i = 1
+	local len = #expr
+
+	while i <= len do
+		local ch = expr:sub(i, i)
+
+		if ch:match("[%d%.]") then
+			local numStr = ch
+			local hasDot = (ch == ".")
+			i += 1
+			while i <= len do
+				local nextCh = expr:sub(i, i)
+				if nextCh:match("%d") then
+					numStr ..= nextCh
+					i += 1
+				elseif nextCh == "." and not hasDot then
+					hasDot = true
+					numStr ..= nextCh
+					i += 1
+				else
+					break
+				end
+			end
+			local val = tonumber(numStr)
+			if not val then
+				return nil
+			end
+			table.insert(tokens, { type = "number", value = val })
+
+		elseif ch == "(" or ch == ")" then
+			table.insert(tokens, { type = ch })
+			i += 1
+
+		elseif ch == "+" or ch == "-" or ch == "*" or ch == "/" or ch == "^" then
+			local prev = tokens[#tokens]
+			local isUnary = (not prev) or prev.type == "(" or prev.type == "op" or prev.type == "unary"
+			if isUnary and (ch == "-" or ch == "+") then
+				table.insert(tokens, { type = "unary", value = ch })
+			else
+				table.insert(tokens, { type = "op", value = ch })
+			end
+			i += 1
+		else
+			return nil
+		end
+	end
+
+	return tokens
+end
+
+local function evalTokens(tokens)
+	local pos = 1
+	local parseAddSub
+
+	local function parsePrimary()
+		local tok = tokens[pos]
+		if not tok then
+			return nil
+		end
+
+		if tok.type == "unary" then
+			pos += 1
+			local operand = parsePrimary()
+			if operand == nil then
+				return nil
+			end
+			return tok.value == "-" and -operand or operand
+		end
+
+		if tok.type == "number" then
+			pos += 1
+			return tok.value
+		end
+
+		if tok.type == "(" then
+			pos += 1
+			local inside = parseAddSub()
+			if inside == nil then
+				return nil
+			end
+			local closeTok = tokens[pos]
+			if not closeTok or closeTok.type ~= ")" then
+				return nil
+			end
+			pos += 1
+			return inside
+		end
+
+		return nil
+	end
+
+	local function parsePower()
+		local left = parsePrimary()
+		if left == nil then
+			return nil
+		end
+		local tok = tokens[pos]
+		if tok and tok.type == "op" and tok.value == "^" then
+			pos += 1
+			local right = parsePower()
+			if right == nil then
+				return nil
+			end
+			return left ^ right
+		end
+		return left
+	end
+
+	local function parseMulDiv()
+		local left = parsePower()
+		if left == nil then
+			return nil
+		end
+
+		while true do
+			local tok = tokens[pos]
+			if tok and tok.type == "op" and (tok.value == "*" or tok.value == "/") then
+				pos += 1
+				local right = parsePower()
+				if right == nil then
+					return nil
+				end
+				if tok.value == "*" then
+					left = left * right
+				else
+					if right == 0 then
+						return nil
+					end
+					left = left / right
+				end
+			else
+				break
+			end
+		end
+
+		return left
+	end
+
+	parseAddSub = function()
+		local left = parseMulDiv()
+		if left == nil then
+			return nil
+		end
+
+		while true do
+			local tok = tokens[pos]
+			if tok and tok.type == "op" and (tok.value == "+" or tok.value == "-") then
+				pos += 1
+				local right = parseMulDiv()
+				if right == nil then
+					return nil
+				end
+				if tok.value == "+" then
+					left = left + right
+				else
+					left = left - right
+				end
+			else
+				break
+			end
+		end
+
+		return left
+	end
+
+	local result = parseAddSub()
+	if result == nil or pos <= #tokens then
+		return nil
+	end
+
+	return formatNumber(result)
+end
+
+local function evalMathRaw(raw)
+	local expr = normalizeExpression(raw)
+	if not expr then
+		return nil
+	end
+	local tokens = tokenize(expr)
+	if not tokens or #tokens == 0 then
+		return nil
+	end
+	return evalTokens(tokens)
+end
+
+-- 1. Sequence solver: e.g. "3, 6, ?, 24"
+local function solveSequence(raw)
+	local cleaned = replaceUnicodeFractionsAndScripts(raw):gsub("%s+", "")
+	if not cleaned:find(",") or not cleaned:find("?", 1, true) then
+		return nil
+	end
+
+	local parts = cleaned:split(",")
+	if #parts < 3 then
+		return nil
+	end
+
+	local nums = {}
+	local missingIndex = nil
+
+	for i, p in ipairs(parts) do
+		if p == "?" or p == "??" or p == "???" then
+			if missingIndex then
+				return nil
+			end
+			missingIndex = i
+			nums[i] = nil
+		else
+			local val = tonumber(p) or evalMathRaw(p)
+			if val == nil then
+				return nil
+			end
+			nums[i] = val
+		end
+	end
+
+	if not missingIndex then
+		return nil
+	end
+
+	local ratio = nil
+	for i = 1, #nums - 1 do
+		if nums[i] and nums[i + 1] and nums[i] ~= 0 then
+			local r = nums[i + 1] / nums[i]
+			if ratio == nil then
+				ratio = r
+			elseif math.abs(ratio - r) > 1e-6 then
+				ratio = nil
+				break
+			end
+		end
+	end
+
+	if ratio and math.abs(ratio) > 1e-9 then
+		if missingIndex > 1 and nums[missingIndex - 1] then
+			return formatNumber(nums[missingIndex - 1] * ratio)
+		elseif missingIndex < #nums and nums[missingIndex + 1] then
+			return formatNumber(nums[missingIndex + 1] / ratio)
+		end
+	end
+
+	local diff = nil
+	for i = 1, #nums - 1 do
+		if nums[i] and nums[i + 1] then
+			local d = nums[i + 1] - nums[i]
+			if diff == nil then
+				diff = d
+			elseif math.abs(diff - d) > 1e-6 then
+				diff = nil
+				break
+			end
+		end
+	end
+
+	if diff then
+		if missingIndex > 1 and nums[missingIndex - 1] then
+			return formatNumber(nums[missingIndex - 1] + diff)
+		elseif missingIndex < #nums and nums[missingIndex + 1] then
+			return formatNumber(nums[missingIndex + 1] - diff)
+		end
+	end
+
+	return nil
+end
+
+-- 2. Comparison solver: e.g. "¹/₁₀ [?] ⅕" or "⅘ [?] ⅓"
+local function solveComparison(raw)
+	local s = replaceUnicodeFractionsAndScripts(raw)
+	local leftStr, rightStr = s:match("^(.-)%s*%[%?%]%s*(.-)$")
+	if not leftStr or not rightStr then
+		leftStr, rightStr = s:match("^(.-)%s*%?+%s*(.-)$")
+	end
+	if not leftStr or not rightStr then
+		return nil
+	end
+
+	local leftVal = evalMathRaw(leftStr)
+	local rightVal = evalMathRaw(rightStr)
+	if leftVal == nil or rightVal == nil then
+		return nil
+	end
+
+	if math.abs(leftVal - rightVal) < 1e-9 then
+		return "="
+	elseif leftVal > rightVal then
+		return ">"
+	else
+		return "<"
+	end
+end
+
+-- 3. Rounding solver: handles standalone decimal like "15.5" or "2.5" in TopicName
+local function solveRounding(raw)
+	local s = trim(tostring(raw))
+
+	-- Standalone decimal number (e.g. "15.5", "2.5") -> round to nearest whole number
+	local singleDecimal = s:match("^(-?%d+%.%d+)$")
+	if singleDecimal then
+		local val = tonumber(singleDecimal)
+		if val ~= nil then
+			return math.floor(val + 0.5)
+		end
+	end
+
+	local lower = s:lower()
+	local isRoundPrompt = lower:find("รอบตัวเลขเต็ม") or lower:find("ปัดเศษ") or lower:find("round") or lower:find("nearest")
+	if not isRoundPrompt then
+		return nil
+	end
+
+	local numStr = lower:match("(-?%d+%.?%d*)")
+	local val = tonumber(numStr)
+	if val == nil then
+		return nil
+	end
+
+	return math.floor(val + 0.5)
+end
+
+-- 4. Angle classification
+local function solveAngle(raw)
+	local key = trim(tostring(raw)):lower()
+	return ANGLE_MAP[key]
+end
+
+local function calculate(question)
+	local rawStr = trim(question)
+	if rawStr == "" then
+		return nil
+	end
+
+	local angleAns = solveAngle(rawStr)
+	if angleAns ~= nil then
+		return angleAns
+	end
+
+	local roundAns = solveRounding(rawStr)
+	if roundAns ~= nil then
+		return roundAns
+	end
+
+	local seqAns = solveSequence(rawStr)
+	if seqAns ~= nil then
+		return seqAns
+	end
+
+	local cmpAns = solveComparison(rawStr)
+	if cmpAns ~= nil then
+		return cmpAns
+	end
+
+	-- Percent to simplified fraction: e.g. "62.5% = ???" -> "5/8"
+	local pctStr = rawStr:match("^%s*(%d+%.?%d*)%%%s*=%s*%?+%s*$")
+	if pctStr then
+		local pctVal = tonumber(pctStr)
+		if pctVal ~= nil then
+			return percentToFraction(pctVal)
+		end
+	end
+
+	-- Fraction to percent: e.g. "1/5 = ???" -> "20%"
+	local replaced = replaceUnicodeFractionsAndScripts(rawStr)
+	local fracLeft = replaced:match("^%s*(%(%d+/%d+%))%s*=%s*%?+%s*$")
+	if fracLeft then
+		local dec = evalMathRaw(fracLeft)
+		if dec ~= nil then
+			local pct = formatNumber(dec * 100)
+			return tostring(pct) .. "%"
+		end
+	end
+
+	return evalMathRaw(rawStr)
+end
+
+-- Live update
+local function update()
+
+	local question = topic:FindFirstChild("TopicName")
+
+	if not question then
+		return
+	end
+
+	local q = tostring(question.Value)
+
+	if q == "" then
+		questionLabel.Text = "Waiting..."
+		return
+	end
+
+	local answer = calculate(q)
+
+	if answer ~= nil then
+		questionLabel.Text = q .. " = " .. tostring(answer)
+	else
+		questionLabel.Text = q .. " = ?"
+	end
+end
+
+local question = topic:WaitForChild("TopicName")
+
+question:GetPropertyChangedSignal("Value"):Connect(update)
+
+update()
